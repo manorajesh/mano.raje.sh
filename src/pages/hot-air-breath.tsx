@@ -98,10 +98,10 @@ function HotAirBreath() {
         <h2>Fitting</h2>
         <p>The 3D field starts empty. Over and over, it predicts how far every dot should move in each camera, and corrects itself toward what each camera measured.</p>
       </div>
-      {/* <figure className="ha-fig ha-fig-narrow">
+      <figure className="ha-fig ha-fig-narrow">
         <Check />
         <figcaption>Center camera, moment 1. Top: sideways shift. Bottom: up and down. Match is 1 when the prediction is perfect.</figcaption>
-      </figure> */}
+      </figure>
 
       <div className="ha-col">
         <h2>The breath</h2>
