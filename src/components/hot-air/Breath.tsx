@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { buildRig, getBytes, getJSON, gunzip, INK, placeTags, Rig, useWidth } from "./common";
 import { makeStage } from "./Rig3D";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 // Widgets for the breath page (three cameras, dot boards, a cold garage). Data in public/hotair/breath,
 // made from the capture package (github.com/manorajesh/hotair).
@@ -109,30 +110,123 @@ function addBoards(g: THREE.Group, rig: BRig) {
   }
 }
 
+type Scan = { file: string; rotation_y: number; position: number[] };
+type Look = "free" | "L" | "C" | "R";
+
+/** Where each camera's image lands: its four corner rays cut with the plane of its own board. */
+function footprint(c: Rig["cameras"][string], b: BRig["boards"][string]) {
+  const p = new THREE.Vector3(...c.pos), r = new THREE.Vector3(...c.right), u = new THREE.Vector3(...c.up), f = new THREE.Vector3(...c.forward);
+  const n = new THREE.Vector3(...b.normal), q = new THREE.Vector3(...b.center);
+  return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, bb]) => {
+    const d = f.clone().addScaledVector(r, (a * c.w) / 2 / c.f).addScaledVector(u, (bb * c.h) / 2 / c.f).normalize();
+    const t = q.clone().sub(p).dot(n) / d.dot(n);
+    return p.clone().addScaledVector(d, t);
+  });
+}
+
 export function Rig3() {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const tags = useRef<Record<string, HTMLSpanElement | null>>({});
-  const [rig, setRig] = useState<BRig | null>(null);
+  const [rig, setRig] = useState<(BRig & { scan?: Scan }) | null>(null);
+  const [labels, setLabels] = useState(true);
+  const [views, setViews] = useState(true);
+  const [garage, setGarage] = useState(true);
+  const [look, setLook] = useState<Look>("free");
+  const ui = useRef({ views: true, garage: true, look: "free" as Look, lookChanged: false });
+  ui.current.views = views;
+  ui.current.garage = garage;
 
   useEffect(() => {
-    getJSON<BRig>(B + "rig.json").then(setRig).catch(() => {});
+    getJSON<BRig & { scan?: Scan }>(B + "rig.json").then(setRig).catch(() => {});
   }, []);
 
   useEffect(() => {
     if (!rig || !canvas.current || !wrap.current) return;
+    let dead = false;
     const scene = new THREE.Scene();
-    const g = buildRig(rig, { box: true, coneOpacity: 0.2, flame: 0.05 });
+    const g = buildRig(rig, { box: false, coneOpacity: 0.0, flame: 0.05 });
     addBoards(g, rig);
     scene.add(g);
+
+    // each camera's real frame, placed where it lands on its board, with its view cone
+    const viewG = new THREE.Group();
+    const loader = new THREE.TextureLoader();
+    const lines: number[] = [];
+    for (const [k, c] of Object.entries(rig.cameras)) {
+      const b = rig.boards[k];
+      if (!b) continue;
+      const fp = footprint(c, b);
+      const p = c.pos;
+      fp.forEach((q, i) => {
+        const nq = fp[(i + 1) % 4];
+        lines.push(p[0], p[1], p[2], q.x, q.y, q.z, q.x, q.y, q.z, nq.x, nq.y, nq.z);
+      });
+      // nudge the picture 1 cm off the board towards the camera so it doesn't fight the board's surface
+      const off = new THREE.Vector3(...c.pos).sub(new THREE.Vector3(...b.center)).normalize().multiplyScalar(0.01);
+      const geo = new THREE.BufferGeometry();
+      const v = fp.map((q) => q.clone().add(off));
+      geo.setAttribute("position", new THREE.Float32BufferAttribute([v[0], v[1], v[2], v[0], v[2], v[3]].flatMap((q) => [q.x, q.y, q.z]), 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2));
+      const tex = loader.load(`/hotair/${B}view_${k}.jpg`);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      viewG.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })));
+    }
+    const cone = new THREE.BufferGeometry();
+    cone.setAttribute("position", new THREE.Float32BufferAttribute(lines, 3));
+    viewG.add(new THREE.LineSegments(cone, new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.3 })));
+    scene.add(viewG);
+
+    // the garage, scanned the next day and aligned on the two side boards (good to ~10 cm)
+    const scanG = new THREE.Group();
+    if (rig.scan) {
+      scanG.rotation.y = rig.scan.rotation_y;
+      scanG.position.set(...(rig.scan.position as [number, number, number]));
+      new GLTFLoader().load(`/hotair/${B}${rig.scan.file}`, (gl) => {
+        if (dead) return;
+        gl.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const old = m.material as THREE.MeshStandardMaterial;
+          // unlit, a little brighter: the garage was dark
+          m.material = new THREE.MeshBasicMaterial({ map: old.map, color: new THREE.Color(1.7, 1.7, 1.7) });
+          old.dispose();
+        });
+        scanG.add(gl.scene);
+      });
+      scene.add(scanG);
+    }
+
     const at = [
       ...Object.entries(rig.cameras).map(([k, c]) => ({ k, at: new THREE.Vector3(...c.pos) })),
       ...Object.entries(rig.boards).map(([k, b]) => ({ k: "b" + k, at: new THREE.Vector3(...b.center) })),
       { k: "speaker", at: new THREE.Vector3() },
     ];
-    const center = new THREE.Vector3(0, 0, 1.2);
+    const center = new THREE.Vector3(0, 0, 1.8);
+    const home = new THREE.Vector3(-4.5, 6.5, 9.5);
     let spin = true;
     const st = makeStage(canvas.current, wrap.current, (w, h) => {
+      const u = ui.current;
+      viewG.visible = u.views;
+      scanG.visible = u.garage;
+      if (u.lookChanged) {
+        u.lookChanged = false;
+        spin = false;
+        st.controls.autoRotate = false;
+        const c = u.look !== "free" ? rig.cameras[u.look] : null;
+        if (c) {
+          // stand in the camera: same place, direction and field of view
+          const p = new THREE.Vector3(...c.pos), f = new THREE.Vector3(...c.forward);
+          st.camera.fov = (2 * Math.atan(c.h / 2 / c.f) * 180) / Math.PI;
+          st.camera.position.copy(p).addScaledVector(f, -0.001);
+          st.controls.target.copy(p).addScaledVector(f, 3);
+        } else {
+          st.camera.fov = 32;
+          st.camera.position.copy(home);
+          st.controls.target.copy(center);
+        }
+        st.camera.updateProjectionMatrix();
+      }
       if (spin) st.controls.target.copy(center);
       st.renderer.render(scene, st.camera);
       placeTags(at.map((p) => ({ el: tags.current[p.k], at: p.at })), st.camera, w, h);
@@ -140,7 +234,7 @@ export function Rig3() {
     st.camera.far = 80;
     st.camera.updateProjectionMatrix();
     st.controls.target.copy(center);
-    st.camera.position.set(-5, 7.5, 9.5);
+    st.camera.position.copy(home);
     st.controls.autoRotate = true;
     st.controls.autoRotateSpeed = 0.5;
     const stop = () => {
@@ -149,21 +243,51 @@ export function Rig3() {
     };
     st.controls.addEventListener("start", stop);
     return () => {
+      dead = true;
       st.controls.removeEventListener("start", stop);
       st.dispose();
+      scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose?.();
+        const mat = m.material as THREE.MeshBasicMaterial | undefined;
+        mat?.map?.dispose?.();
+        mat?.dispose?.();
+      });
     };
   }, [rig]);
 
+  const pick = (l: Look) => {
+    setLook(l);
+    ui.current.look = l;
+    ui.current.lookChanged = true;
+  };
+
   return (
-    <div ref={wrap} className="ha-stage ha-stage-grab" style={{ height: "min(480px, 72vw)" }}>
-      <canvas ref={canvas} />
-      {rig &&
-        [...Object.keys(rig.cameras), ...Object.keys(rig.boards).map((k) => "b" + k), "speaker"].map((k) => (
-          <span key={k} ref={(el) => (tags.current[k] = el)} className={`ha-tag${k === "speaker" ? " ha-tag-warm" : ""}`}>
-            {k === "speaker" ? "SPEAKER" : k[0] === "b" ? `${NAMES[k[1]].toUpperCase()} BOARD` : `${NAMES[k].toUpperCase()} · ${k === "C" ? "210" : "105"} MM`}
-          </span>
+    <>
+      <div ref={wrap} className="ha-stage ha-stage-grab" style={{ height: "min(520px, 75vw)" }}>
+        <canvas ref={canvas} />
+        {rig &&
+          [...Object.keys(rig.cameras), ...Object.keys(rig.boards).map((k) => "b" + k), "speaker"].map((k) => (
+            <span key={k} ref={(el) => (tags.current[k] = el)} className={`ha-tag${k === "speaker" ? " ha-tag-warm" : ""}`}
+              style={{ visibility: labels ? "visible" : "hidden" }}>
+              {k === "speaker" ? "SPEAKER" : k[0] === "b" ? `${NAMES[k[1]].toUpperCase()} BOARD` : `${NAMES[k].toUpperCase()} · ${k === "C" ? "210" : "105"} MM`}
+            </span>
+          ))}
+      </div>
+      <div className="ha-controls">
+        <span className="ha-range-label">Look from</span>
+        {(["free", "L", "C", "R"] as Look[]).map((l) => (
+          <button key={l} className={`ha-pill${look === l ? " ha-pill-active" : ""}`} onClick={() => pick(l)}>
+            {l === "free" ? "Above" : NAMES[l]}
+          </button>
         ))}
-    </div>
+      </div>
+      <div className="ha-controls">
+        <button className={`ha-pill${views ? " ha-pill-active" : ""}`} onClick={() => setViews(!views)}>Camera views</button>
+        <button className={`ha-pill${garage ? " ha-pill-active" : ""}`} onClick={() => setGarage(!garage)}>Garage</button>
+        <button className={`ha-pill${labels ? " ha-pill-active" : ""}`} onClick={() => setLabels(!labels)}>Labels</button>
+      </div>
+    </>
   );
 }
 

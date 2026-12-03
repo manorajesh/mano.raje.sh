@@ -1,7 +1,10 @@
 import React, { useEffect } from "react";
 import { Link } from "react-router-dom";
 import "../components/hot-air/hot-air.css";
+// Sync and Check are kept for the sections commented out below.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import Sync from "../components/hot-air/Sync";
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { Check, Dots, ImgWipe, Rig3, Volume, Windows } from "../components/hot-air/Breath";
 
 // hot air, part two: the warm breath of speech, filmed by three cameras against dot boards in a cold garage
@@ -35,7 +38,7 @@ function HotAirBreath() {
 
       <div className="ha-col">
         <h2>Seeing breath</h2>
-        <p>The lighter was easy. Breath is about 30 °C, so it bends light far less.</p>
+        <p>Breath is about 30 °C, so it bends light far less.</p>
         <p>Instead of a flash and a reflective sheet, each camera films a board of random dots. Warm air in front of the board makes the dots behind it shift.</p>
       </div>
       <figure className="ha-fig ha-fig-narrow">
@@ -53,7 +56,7 @@ function HotAirBreath() {
       </div>
       <figure className="ha-fig">
         <Rig3 />
-        <figcaption>The rig as calibrated. Drag to look around.</figcaption>
+        <figcaption>The rig as calibrated, in a scan of the garage. Each camera's frame sits where it lands on its board. Drag to look around.</figcaption>
       </figure>
 
       <div className="ha-col">
@@ -65,13 +68,13 @@ function HotAirBreath() {
         <figcaption>Corners each camera found. They land within 1–3 px of where the fit says they should.</figcaption>
       </figure>
 
-      <div className="ha-col">
+      {/* <div className="ha-col">
         <p>The cameras started at different times. A clap and the speech line them up to a fraction of a frame.</p>
       </div>
       <figure className="ha-fig ha-fig-narrow">
         <Sync file="breath/sync.json" start={{ L: 0.9, R: -0.6 }} />
         <figcaption>Drag the left and right tracks until they match the center.</figcaption>
-      </figure>
+      </figure> */}
 
       <div className="ha-col">
         <h2>One camera</h2>
@@ -84,7 +87,7 @@ function HotAirBreath() {
       </figure>
       <div className="ha-col">
         <p>Noise is 0.02–0.04 px. Breath reaches 0.2 px.</p>
-        <p>Four takes, about ten minutes. Five 6-second moments were picked where breath shows in all three cameras and the speaker holds still.</p>
+        {/* <p>Four takes, about ten minutes. Five 6-second moments were picked where breath shows in all three cameras and the speaker holds still.</p> */}
       </div>
       <figure className="ha-fig">
         <Windows />
@@ -95,20 +98,20 @@ function HotAirBreath() {
         <h2>Fitting</h2>
         <p>The 3D field starts empty. Over and over, it predicts how far every dot should move in each camera, and corrects itself toward what each camera measured.</p>
       </div>
-      <figure className="ha-fig ha-fig-narrow">
+      {/* <figure className="ha-fig ha-fig-narrow">
         <Check />
         <figcaption>Center camera, moment 1. Top: sideways shift. Bottom: up and down. Match is 1 when the prediction is perfect.</figcaption>
-      </figure>
+      </figure> */}
 
       <div className="ha-col">
         <h2>The breath</h2>
       </div>
       <figure className="ha-fig">
         <Volume />
-        <figcaption>Drag to turn. The body warms the air around it; raise the threshold to hide that haze. Structure shows where warm air meets cool air. BOS view shows what a camera at this angle would see. Grey is the speaker, carved out of the three cameras' outlines.</figcaption>
+        {/* <figcaption>Drag to turn. The body warms the air around it; raise the threshold to hide that haze. Structure shows where warm air meets cool air. BOS view shows what a camera at this angle would see. Grey is the speaker, carved out of the three cameras' outlines.</figcaption> */}
       </figure>
       <div className="ha-col">
-        <p className="ha-note">Three views can't pin down fine wisps, and the field is 6 mm and 12 steps a second, so fast jets blur. The single camera views show more than the 3D.</p>
+        {/* <p className="ha-note">Three views can't pin down fine wisps, and the field is 6 mm and 12 steps a second, so fast jets blur. The single camera views show more than the 3D.</p> */}
         <p className="ha-note">
           excap · <a href="https://github.com/manorajesh/hotair">code</a>
         </p>
