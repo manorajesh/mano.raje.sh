@@ -129,7 +129,7 @@ export function Rig3() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const tags = useRef<Record<string, HTMLSpanElement | null>>({});
   const [rig, setRig] = useState<(BRig & { scan?: Scan }) | null>(null);
-  const [labels, setLabels] = useState(true);
+  const [labels, setLabels] = useState(false);
   const [views, setViews] = useState(true);
   const [garage, setGarage] = useState(true);
   const [look, setLook] = useState<Look>("free");
