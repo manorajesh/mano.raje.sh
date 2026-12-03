@@ -22,6 +22,7 @@ import Arabic from "./pages/arabic";
 const LeafTypology = lazy(() => import("./pages/leaf-typology"));
 const CitySteps = lazy(() => import("./pages/city-steps"));
 const HotAir = lazy(() => import("./pages/hot-air"));
+const HotAirBreath = lazy(() => import("./pages/hot-air-breath"));
 const Kettle = lazy(() => import("./pages/kettle"));
 
 const router = createBrowserRouter([
@@ -98,6 +99,14 @@ const router = createBrowserRouter([
     element: (
       <Suspense fallback={null}>
         <HotAir />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/hot-air/breath",
+    element: (
+      <Suspense fallback={null}>
+        <HotAirBreath />
       </Suspense>
     ),
   },

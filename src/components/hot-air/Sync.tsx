@@ -26,9 +26,9 @@ function score(a: number[], b: number[], shift: number, rate: number, margin: nu
   return cov / Math.sqrt((saa / k - (sa / k) ** 2) * (sbb / k - (sb / k) ** 2) + 1e-9);
 }
 
-export default function Sync() {
+export default function Sync({ file = "sync.json", start = START }: { file?: string; start?: Record<string, number> } = {}) {
   const [data, setData] = useState<SyncData | null>(null);
-  const [shift, setShift] = useState<Record<string, number>>(START);
+  const [shift, setShift] = useState<Record<string, number>>(start);
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const W = useWidth(wrap);
@@ -37,9 +37,9 @@ export default function Sync() {
   const anim = useRef(0);
 
   useEffect(() => {
-    getJSON<SyncData>("sync.json").then(setData).catch(() => {});
+    getJSON<SyncData>(file).then(setData).catch(() => {});
     return () => cancelAnimationFrame(anim.current);
-  }, []);
+  }, [file]);
 
   const pxPerS = data ? (W - 24) / data.span : 1;
 
@@ -121,7 +121,7 @@ export default function Sync() {
         <canvas ref={canvas} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />
       </div>
       <div className="ha-controls">
-        <button className="ha-pill" onClick={() => tween(lined ? START : { L: 0, R: 0 })}>
+        <button className="ha-pill" onClick={() => tween(lined ? start : { L: 0, R: 0 })}>
           {lined ? "Mix up" : "Line up"}
         </button>
         {data && lined && (

@@ -98,6 +98,9 @@ function HotAir() {
       </figure>
       <div className="ha-col">
         <p className="ha-note">The phones only cover 31°, so a lot of the depth information had to be guessed by the field.</p>
+        <p>
+          <Link to="/hot-air/breath">Part two: breath →</Link>
+        </p>
         <p className="ha-note">
           excap · <a href="https://github.com/manorajesh/hotair">code</a>
         </p>
