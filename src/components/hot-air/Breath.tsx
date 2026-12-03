@@ -278,6 +278,8 @@ type Vol = {
   min: number[]; max: number[]; kelvin_per_step: number; t?: number[];
 };
 type VolIndex = { windows: { k: string; label: string }[]; origin: number[] };
+type VMode = "density" | "structure" | "bos view";
+const VMODES: VMode[] = ["density", "structure", "bos view"];
 
 const VVERT = `
   out vec3 vWorld;
@@ -289,6 +291,9 @@ const VVERT = `
 
 // Volumes are stored in the capture's frame (camera C: x right, y down, z forward, metres). The page uses y up with the
 // speaker at the origin, so rays are turned into the capture frame before marching: c = (x, -y, -z) + origin.
+// Density: the warm air itself. Structure: where temperature changes fastest (the edges of jets and puffs).
+// BOS view: the projected temperature along each line of sight; a second pass takes its vertical derivative, which is
+// what a BOS camera at this angle would measure (the up/down dot shift), to first order.
 const VFRAG = `
   precision highp float;
   precision highp sampler3D;
@@ -296,12 +301,14 @@ const VFRAG = `
   layout(location = 0) out vec4 outColor;
   uniform sampler3D uT, uP;
   uniform vec3 uMin, uMax, uO, uTexel;
-  uniform float uStep, uThr, uTop, uGain, uPerson, uKs;
-  const int MAX_STEPS = 700;
+  uniform float uStep, uThr, uTop, uGain, uPerson, uKs, uGrad;
+  uniform int uMode;
+  const int MAX_STEPS = 900;
   vec3 fire(float x) {
     x = clamp(x, 0.0, 1.0);
-    return vec3(clamp(1.5 * x + 0.25, 0.0, 1.0), clamp(1.7 * x - 0.35, 0.0, 1.0), clamp(2.4 * x - 1.4, 0.0, 1.0) * 0.9 + 0.08);
+    return vec3(clamp(1.5 * x + 0.22, 0.0, 1.0), clamp(1.7 * x - 0.35, 0.0, 1.0), clamp(2.4 * x - 1.4, 0.0, 1.0) * 0.9 + 0.06);
   }
+  float K(vec3 u) { return texture(uT, u).r * 255.0 * uKs; }
   void main() {
     vec3 roP = cameraPosition, rdP = normalize(vWorld - cameraPosition);
     vec3 ro = vec3(roP.x, -roP.y, -roP.z) + uO, rd = vec3(rdP.x, -rdP.y, -rdP.z);
@@ -315,33 +322,54 @@ const VFRAG = `
     float dt = (b - a) / float(n);
     float j = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     vec3 col = vec3(0.0);
-    float T = 1.0;
+    float T = 1.0, Pj = 0.0, hitP = 0.0;
+    vec3 ex = vec3(uTexel.x, 0.0, 0.0), ey = vec3(0.0, uTexel.y, 0.0), ez = vec3(0.0, 0.0, uTexel.z);
     for (int i = 0; i < MAX_STEPS; i++) {
       if (i >= n) break;
       vec3 p = ro + rd * (a + (float(i) + j) * dt);
       vec3 u = (p - uMin) / (uMax - uMin);
-      if (uPerson > 0.5) {
-        float s = texture(uP, u).r;
-        if (s > 0.5) {
-          vec3 g = vec3(texture(uP, u + vec3(uTexel.x, 0, 0)).r - texture(uP, u - vec3(uTexel.x, 0, 0)).r,
-                        texture(uP, u + vec3(0, uTexel.y, 0)).r - texture(uP, u - vec3(0, uTexel.y, 0)).r,
-                        texture(uP, u + vec3(0, 0, uTexel.z)).r - texture(uP, u - vec3(0, 0, uTexel.z)).r);
-          vec3 nrm = -normalize(g + 1e-5);
-          float l = 0.35 + 0.65 * abs(dot(nrm, -rd));
-          col += T * vec3(0.42, 0.42, 0.44) * l;
-          T = 0.0;
-          break;
-        }
+      if (uPerson > 0.5 && texture(uP, u).r > 0.5) {
+        if (uMode == 2) { hitP = 1.0; break; }
+        vec3 g = vec3(texture(uP, u + ex).r - texture(uP, u - ex).r, texture(uP, u + ey).r - texture(uP, u - ey).r,
+                      texture(uP, u + ez).r - texture(uP, u - ez).r);
+        vec3 nrm = -normalize(g + 1e-5);
+        float l = 0.3 + 0.7 * abs(dot(nrm, -rd));
+        col += T * vec3(0.40, 0.40, 0.42) * l;
+        T = 0.0;
+        break;
       }
-      float k = texture(uT, u).r * 255.0 * uKs;
+      float k = K(u);
+      if (uMode == 2) { Pj += max(k - uThr, 0.0) * dt; continue; }
       if (k <= uThr) continue;
-      float x = (k - uThr) / max(uTop - uThr, 0.1);
-      float al = 1.0 - exp(-clamp(x, 0.0, 1.5) * uGain * dt);
+      float x, al;
+      if (uMode == 0) {
+        x = (k - uThr) / max(uTop - uThr, 0.1);
+        al = 1.0 - exp(-clamp(x, 0.0, 1.5) * uGain * dt);
+      } else {
+        vec3 g = vec3(K(u + ex) - K(u - ex), K(u + ey) - K(u - ey), K(u + ez) - K(u - ez));
+        x = clamp(length(g) * uGrad, 0.0, 1.0);
+        al = 1.0 - exp(-x * x * uGain * 1.6 * dt);
+      }
       col += T * al * fire(x);
       T *= 1.0 - al;
       if (T < 0.01) break;
     }
-    outColor = vec4(col, 1.0 - T);
+    if (uMode == 2) outColor = vec4(Pj, hitP, 0.0, 1.0);
+    else outColor = vec4(col, 1.0 - T);
+  }`;
+
+const BOS_FRAG = `
+  precision highp float;
+  in vec2 vUv;
+  layout(location = 0) out vec4 outColor;
+  uniform sampler2D uP;
+  uniform vec2 uTexel;
+  uniform float uK;
+  void main() {
+    vec4 c = texture(uP, vUv);
+    if (c.g > 0.5) { outColor = vec4(vec3(0.0), 1.0); return; }
+    float d = texture(uP, vUv + vec2(0.0, uTexel.y)).r - texture(uP, vUv - vec2(0.0, uTexel.y)).r;
+    outColor = vec4(vec3(clamp(0.5 + uK * d, 0.0, 1.0)), 1.0);
   }`;
 
 export function Volume() {
@@ -354,13 +382,15 @@ export function Volume() {
   const [loaded, setLoaded] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [thr, setThr] = useState(1.0);
+  const [mode, setMode] = useState<VMode>("density");
   const [person, setPerson] = useState(true);
   const [cams, setCams] = useState(false);
-  const ui = useRef({ frame: 0, playing: true, thr: 1.0, person: true, cams: false, scrub: -1 });
+  const ui = useRef({ frame: 0, playing: true, thr: 1.0, person: true, cams: false, mode: 0, scrub: -1 });
   ui.current.playing = playing;
   ui.current.thr = thr;
   ui.current.person = person;
   ui.current.cams = cams;
+  ui.current.mode = VMODES.indexOf(mode);
 
   useEffect(() => {
     getJSON<VolIndex>(B + "vol/index.json").then(setIndex).catch(() => setIndex(false));
@@ -409,49 +439,67 @@ export function Volume() {
       split(await gunzip(packed[0]!));
       const texT = mk(tData), texP = mk(pData);
       const O = new THREE.Vector3(...index.origin);
-      // the page-frame bounding box of the volume
       const c0 = new THREE.Vector3(...m.min).sub(O), c1 = new THREE.Vector3(...m.max).sub(O);
       const lo = new THREE.Vector3(c0.x, -c1.y, -c1.z), hi = new THREE.Vector3(c1.x, -c0.y, -c0.z);
       const size = hi.clone().sub(lo), mid = hi.clone().add(lo).multiplyScalar(0.5);
+      const vox = m.vox_mm / 1000;
       const mat = new THREE.ShaderMaterial({
         glslVersion: THREE.GLSL3,
         vertexShader: VVERT,
         fragmentShader: VFRAG,
         uniforms: {
           uT: { value: texT }, uP: { value: texP }, uMin: { value: new THREE.Vector3(...m.min) }, uMax: { value: new THREE.Vector3(...m.max) },
-          uO: { value: O }, uTexel: { value: new THREE.Vector3(1 / m.nx, 1 / m.ny, 1 / m.nz) }, uStep: { value: (0.6 * m.vox_mm) / 1000 },
-          uThr: { value: 1 }, uTop: { value: 6 }, uGain: { value: 60 }, uPerson: { value: 1 }, uKs: { value: m.kelvin_per_step },
+          uO: { value: O }, uTexel: { value: new THREE.Vector3(1 / m.nx, 1 / m.ny, 1 / m.nz) }, uStep: { value: 0.5 * vox },
+          uThr: { value: 1 }, uTop: { value: 6 }, uGain: { value: 70 }, uPerson: { value: 1 }, uKs: { value: m.kelvin_per_step },
+          uGrad: { value: 0.35 }, uMode: { value: 0 },
         },
         side: THREE.BackSide,
         transparent: true,
         premultipliedAlpha: true,
         depthWrite: false,
       });
-      const box = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), mat);
+      const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+      const box = new THREE.Mesh(geo, mat);
       box.position.copy(mid);
-      const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z)),
-        new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.12 }));
+      box.renderOrder = 1;
+      const outline = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.12 }));
       outline.position.copy(mid);
       const scene = new THREE.Scene();
       const rigG = buildRig(rig, { coneOpacity: 0.1, flame: 0.001 });
       addBoards(rigG, rig);
       scene.add(rigG, outline, box);
 
+      // BOS view: projected temperature into a float target, then its vertical derivative on screen
+      const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true });
+      const quadMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: `out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+        fragmentShader: BOS_FRAG,
+        uniforms: { uP: { value: rt.texture }, uTexel: { value: new THREE.Vector2() }, uK: { value: 1 } },
+        depthTest: false,
+      });
+      const quadScene = new THREE.Scene();
+      quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), quadMat));
+      const quadCam = new THREE.Camera();
+      const volScene = new THREE.Scene();
+      const volBox = new THREE.Mesh(geo, mat);
+      volBox.position.copy(mid);
+      volScene.add(volBox);
+
       let shown = 0, clock = 0, last = performance.now(), busy = false;
       const show = async (i: number) => {
         if (busy || !packed[i]) return;
         busy = true;
         const d = await gunzip(packed[i]!);
+        busy = false;
         if (dead) return;
         split(d);
         texT.needsUpdate = true;
         texP.needsUpdate = true;
         shown = i;
-        ui.current.frame = i;
         setFrame(i);
-        busy = false;
       };
-      const st = makeStage(canvas.current!, wrap.current!, () => {
+      const st = makeStage(canvas.current!, wrap.current!, (w, h) => {
         const now = performance.now();
         const u = ui.current;
         if (u.scrub >= 0) {
@@ -459,25 +507,51 @@ export function Volume() {
           u.scrub = -1;
         } else if (u.playing) clock += ((now - last) / 1000) * m.fps;
         last = now;
-        const avail = Math.max(ready, 1);
-        const want = Math.floor(clock) % avail;
+        const want = Math.floor(clock) % Math.max(ready, 1);
         if (want !== shown) show(want);
         mat.uniforms.uThr.value = u.thr;
         mat.uniforms.uPerson.value = u.person ? 1 : 0;
-        rigG.visible = u.cams;
-        st.renderer.render(scene, st.camera);
+        mat.uniforms.uMode.value = u.mode;
+        rigG.visible = u.cams && u.mode !== 2;
+        const r = st.renderer;
+        if (u.mode !== 2) {
+          r.setRenderTarget(null);
+          r.render(scene, st.camera);
+          return;
+        }
+        const pr = r.getPixelRatio();
+        const W = Math.round(w * pr), H = Math.round(h * pr);
+        if (rt.width !== W || rt.height !== H) rt.setSize(W, H);
+        r.setRenderTarget(rt);
+        r.setClearColor(0x000000, 1);
+        r.clear();
+        r.render(volScene, st.camera);
+        r.setRenderTarget(null);
+        r.setClearColor(0x0b0b0b, 1);
+        const dist = st.camera.position.distanceTo(st.controls.target);
+        const pxWorld = (2 * dist * Math.tan((st.camera.fov * Math.PI) / 360)) / H;
+        const stepPx = Math.max(1, (1.5 * vox) / pxWorld);
+        quadMat.uniforms.uTexel.value.set(stepPx / W, stepPx / H);
+        quadMat.uniforms.uK.value = 0.06 / (stepPx * pxWorld);
+        r.render(quadScene, quadCam);
       });
       st.camera.near = 0.01;
       st.camera.far = 60;
       st.camera.fov = 30;
       st.camera.updateProjectionMatrix();
-      st.controls.target.copy(mid);
-      st.camera.position.copy(mid).add(new THREE.Vector3(1.6, 0.5, 2.6));
+      const aim = new THREE.Vector3(mid.x, lo.y + 0.38 * size.y, mid.z);
+      st.controls.target.copy(aim);
+      st.camera.position.copy(aim).add(new THREE.Vector3(0.75, 0.25, 1.55));
+      st.controls.minDistance = 0.2;
+      st.controls.maxDistance = 8;
       dispose = () => {
         st.dispose();
+        rt.dispose();
         texT.dispose();
         texP.dispose();
         mat.dispose();
+        quadMat.dispose();
+        geo.dispose();
       };
       await fetching;
     })().catch(() => {});
@@ -491,35 +565,46 @@ export function Volume() {
   const t = meta?.t?.[frame];
   return (
     <>
-      <div ref={wrap} className="ha-stage ha-stage-grab" style={{ height: "min(560px, 80vw)" }}>
+      <div ref={wrap} className="ha-stage ha-stage-grab" style={{ height: "min(600px, 90vw)" }}>
         <canvas ref={canvas} />
         {loaded < 1 && (
-          <div className="ha-loading" style={{ inset: "auto 0 12px 0", position: "absolute" }}>
+          <div className="ha-loading" style={{ inset: "auto 0 14px 0", position: "absolute" }}>
             <span><i style={{ width: `${loaded * 100}%` }} /></span>
           </div>
         )}
-        <span className="ha-corner">{t !== undefined ? `${(t - (meta!.t![0] ?? 0)).toFixed(2)} s` : ""}</span>
       </div>
       <div className="ha-controls">
-        <button className="ha-pill ha-play" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
-          <svg viewBox="0 0 10 10">{playing ? <path d="M1 0h3v10H1zM6 0h3v10H6z" /> : <path d="M1 0l9 5-9 5z" />}</svg>
+        {VMODES.map((k) => (
+          <button key={k} className={`ha-pill${mode === k ? " ha-pill-active" : ""}`} onClick={() => setMode(k)}>{k}</button>
+        ))}
+        <button className={`ha-pill${person ? " ha-pill-active" : ""}`} onClick={() => setPerson(!person)}>Speaker</button>
+        <button className={`ha-pill${cams ? " ha-pill-active" : ""}`} disabled={mode === "bos view"} onClick={() => setCams(!cams)}>Cameras</button>
+      </div>
+      <div className="ha-controls">
+        <button className="ha-pill ha-play" aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>
+          <svg viewBox="0 0 14 14" aria-hidden="true">
+            {playing ? <path d="M3 1.5h3v11H3zM8 1.5h3v11H8z" /> : <path d="M3 1.5v11l9.5-5.5z" />}
+          </svg>
         </button>
-        <input className="ha-range" type="range" min={0} max={(meta?.frames ?? 1) - 1} value={frame}
+        <input className="ha-range" type="range" min={0} max={(meta?.frames ?? 1) - 1} step={1} value={frame} aria-label="Time"
           onChange={(e) => { setPlaying(false); ui.current.scrub = +e.target.value; }} />
+        <span className="ha-readout">
+          {loaded < 1 ? <>loading {Math.round(loaded * 100)}%</> : <><b>{t !== undefined && meta?.t ? (t - meta.t[0]).toFixed(2) : "0.00"}</b> / 6.0 s</>}
+        </span>
       </div>
       <div className="ha-controls">
-        <span className="ha-range-label">Haze below</span>
-        <input className="ha-range" type="range" min={0.25} max={5} step={0.05} value={thr} onChange={(e) => setThr(+e.target.value)} />
+        <span className="ha-range-label">Hide air below</span>
+        <input className="ha-range" type="range" min={0.3} max={5} step={0.05} value={thr} aria-label="Haze threshold" onChange={(e) => setThr(+e.target.value)} />
         <span className="ha-readout"><b>{thr.toFixed(2)} K</b></span>
       </div>
-      <div className="ha-controls">
-        {index && index.windows.length > 1 &&
-          index.windows.map((w, j) => (
-            <button key={w.k} className={`ha-pill${win === j ? " ha-pill-active" : ""}`} onClick={() => { setLoaded(0); setFrame(0); setWin(j); }}>{w.label}</button>
+      {index && index.windows.length > 1 && (
+        <div className="ha-controls">
+          {index.windows.map((w, j) => (
+            <button key={w.k} className={`ha-pill${win === j ? " ha-pill-active" : ""}`}
+              onClick={() => { setLoaded(0); setFrame(0); setWin(j); }}>{w.label}</button>
           ))}
-        <button className={`ha-pill${person ? " ha-pill-active" : ""}`} onClick={() => setPerson(!person)}>Speaker</button>
-        <button className={`ha-pill${cams ? " ha-pill-active" : ""}`} onClick={() => setCams(!cams)}>Cameras</button>
-      </div>
+        </div>
+      )}
     </>
   );
 }

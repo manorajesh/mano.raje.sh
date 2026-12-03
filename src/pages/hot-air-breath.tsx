@@ -21,7 +21,7 @@ function HotAirBreath() {
       <div className="ha-col">
         <Link className="ha-home" to="/hot-air">← hot air</Link>
         <h1>
-          hot <span>breath</span>
+          hot <span>air</span>
         </h1>
         <p className="ha-sub">The warm air of speech, captured by three cameras and rebuilt in 3D</p>
       </div>
@@ -105,7 +105,7 @@ function HotAirBreath() {
       </div>
       <figure className="ha-fig">
         <Volume />
-        <figcaption>Drag to turn. The body warms the air around it; raise the threshold to hide that haze. Grey is the speaker, carved out of the three cameras' silhouettes.</figcaption>
+        <figcaption>Drag to turn. The body warms the air around it; raise the threshold to hide that haze. Structure shows where warm air meets cool air. BOS view shows what a camera at this angle would see. Grey is the speaker, carved out of the three cameras' outlines.</figcaption>
       </figure>
       <div className="ha-col">
         <p className="ha-note">Three views can't pin down fine wisps, and the field is 6 mm and 12 steps a second, so fast jets blur. The single camera views show more than the 3D.</p>
